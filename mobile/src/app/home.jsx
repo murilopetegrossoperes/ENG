@@ -9,20 +9,13 @@ import {
   RefreshControl,
   Modal,
   Alert,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { usuarioService } from '../services/usuarioService';
 import { authService } from '../services/authService';
 import { pagamentoService } from '../services/pagamentoService';
-
-const VALOR_REFEICAO_CENTAVOS = 710; // R$ 7,10
-
-const OPCOES_RECARGA = [
-  { label: '1x (R$ 7,10)', centavos: 710 },
-  { label: '2x (R$ 14,20)', centavos: 1420 },
-  { label: '5x (R$ 35,50)', centavos: 3550 },
-  { label: '10x (R$ 71,00)', centavos: 7100 },
-];
+import { passeService } from '../services/passeService';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -33,9 +26,12 @@ export default function HomeScreen() {
 
   // Estados do Modal Pix
   const [modalVisivel, setModalVisivel] = useState(false);
-  const [valorSelecionado, setValorSelecionado] = useState(1000);
+  const [valorSelecionado, setValorSelecionado] = useState(710);
   const [cobrancaAtual, setCobrancaAtual] = useState(null);
   const [processandoPix, setProcessandoPix] = useState(false);
+
+  // Estado de geração de token
+  const [gerandoToken, setGerandoToken] = useState(false);
 
   const carregarDados = useCallback(async (isRefresh = false) => {
     try {
@@ -69,11 +65,35 @@ export default function HomeScreen() {
     router.replace('/');
   }
 
+  // Valores dinâmicos conforme perfil (Estudante = R$ 7,10 | Visitante = R$ 16,00)
+  const valorUnitarioCentavos =
+    dados?.valorUnitarioCentavos ?? (dados?.tipo === 'VISITANTE' ? 1600 : 710);
+
+  const valorUnitarioFormatado = (valorUnitarioCentavos / 100).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  });
+
+  const opcoesRecarga = [1, 2, 5, 10].map((qtd) => {
+    const centavos = qtd * valorUnitarioCentavos;
+    return {
+      centavos,
+      label: `${qtd}x (${(centavos / 100).toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })})`,
+    };
+  });
+
+  const qtdRefeicoes =
+    dados?.refeicoesDisponiveis ??
+    Math.floor((dados?.saldoCentavos ?? 0) / valorUnitarioCentavos);
+
   function abrirModalPix() {
-  setCobrancaAtual(null);
-  setValorSelecionado(710);
-  setModalVisivel(true);
-}
+    setCobrancaAtual(null);
+    setValorSelecionado(valorUnitarioCentavos);
+    setModalVisivel(true);
+  }
 
   async function handleGerarPix() {
     try {
@@ -81,11 +101,13 @@ export default function HomeScreen() {
       const cobranca = await pagamentoService.criarCobrancaPix({
         usuarioId: dados.id,
         valorCentavos: valorSelecionado,
-        tipo: dados.tipo === 'VISITANTE' ? 'REFEICAO_VISITANTE' : 'RECARGA_CREDITO',
+        tipo: 'RECARGA_CREDITO',
       });
       setCobrancaAtual(cobranca);
     } catch (err) {
-      Alert.alert('Erro', 'Não foi possível gerar a cobrança Pix.');
+      const mensagem =
+        err?.response?.data?.erro || 'Não foi possível gerar a cobrança Pix.';
+      Alert.alert('Erro', mensagem);
     } finally {
       setProcessandoPix(false);
     }
@@ -99,11 +121,32 @@ export default function HomeScreen() {
       await pagamentoService.simularConfirmacao(cobrancaAtual.pagamentoId);
       setModalVisivel(false);
       setCobrancaAtual(null);
-      await carregarDados(true); // Atualiza o saldo/passe direto do Neon
+      await carregarDados(true);
     } catch (err) {
       Alert.alert('Erro', 'Falha ao confirmar o pagamento.');
     } finally {
       setProcessandoPix(false);
+    }
+  }
+
+  async function handleGerarToken() {
+    if (qtdRefeicoes < 1) {
+      Alert.alert(
+        'Saldo insuficiente',
+        `Adicione pelo menos ${valorUnitarioFormatado} via Pix para gerar um token de refeição.`
+      );
+      return;
+    }
+
+    try {
+      setGerandoToken(true);
+      await passeService.gerarToken(dados.id);
+      await carregarDados(true);
+    } catch (err) {
+      const mensagem = err?.response?.data?.erro || 'Não foi possível gerar o token.';
+      Alert.alert('Erro', mensagem);
+    } finally {
+      setGerandoToken(false);
     }
   }
 
@@ -143,7 +186,13 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
           <Text style={styles.saudacao}>Olá, {dados?.nome}</Text>
-          {dados?.matricula && <Text style={styles.subtitulo}>RA: {dados.matricula}</Text>}
+          <Text style={styles.subtitulo}>
+            {dados?.tipo === 'VISITANTE'
+              ? 'Perfil Visitante'
+              : dados?.matricula
+              ? `Estudante • RA: ${dados.matricula}`
+              : 'Perfil Estudante'}
+          </Text>
         </View>
 
         <View style={styles.cardSaldo}>
@@ -152,32 +201,68 @@ export default function HomeScreen() {
 
           <View style={styles.rodapeCard}>
             <Text style={styles.infoCarteirinha}>
-              {dados?.refeicoesDisponiveis === 1
-                ? 'Equivale a 1 refeição (R$ 7,10)'
-                : `Equivale a ${dados?.refeicoesDisponiveis ?? 0} refeições (R$ 7,10 cada)`}
+              {qtdRefeicoes === 1
+                ? `Equivale a 1 refeição (${valorUnitarioFormatado})`
+                : `Equivale a ${qtdRefeicoes} refeições (${valorUnitarioFormatado} cada)`}
             </Text>
-            <Text style={styles.infoCarteirinha}>
-              {dados?.carteirinhaAtiva
-                ? `Carteirinha RFID: ${dados.carteirinhaAtiva.uidRfid}`
-                : 'Nenhuma carteirinha ativa vinculada'}
-            </Text>
+            {dados?.tipo !== 'VISITANTE' && (
+              <Text style={[styles.infoCarteirinha, { marginTop: 4 }]}>
+                {dados?.carteirinhaAtiva
+                  ? `Carteirinha RFID: ${dados.carteirinhaAtiva.uidRfid}`
+                  : 'Nenhuma carteirinha ativa vinculada'}
+              </Text>
+            )}
           </View>
         </View>
 
-        {dados?.passeAtivo && (
-          <View style={styles.cardPasse}>
-            <Text style={styles.labelPasse}>Senha ativa para retirada no totem</Text>
-            <Text style={styles.codigoPasse}>{dados.passeAtivo.senha}</Text>
-          </View>
-        )}
-
-        <TouchableOpacity style={styles.botaoRecarga} onPress={abrirModalPix}>
-          <Text style={styles.textoBotaoRecarga}>
-            {dados?.tipo === 'VISITANTE'
-              ? 'Comprar refeição avulsa via Pix'
-              : 'Adicionar créditos via Pix'}
+        <TouchableOpacity
+          style={[
+            styles.botaoGerarToken,
+            (qtdRefeicoes < 1 || gerandoToken) && styles.botaoDesabilitado,
+          ]}
+          onPress={handleGerarToken}
+          disabled={qtdRefeicoes < 1 || gerandoToken}
+        >
+          <Text style={styles.textoBotaoToken}>
+            {gerandoToken
+              ? 'Gerando token...'
+              : `Gerar token de refeição (${qtdRefeicoes} disponível${qtdRefeicoes === 1 ? '' : 'is'})`}
           </Text>
         </TouchableOpacity>
+
+        <TouchableOpacity style={styles.botaoRecarga} onPress={abrirModalPix}>
+          <Text style={styles.textoBotaoRecarga}>Adicionar créditos via Pix</Text>
+        </TouchableOpacity>
+
+        {dados?.passesAtivos?.length > 0 && (
+          <View style={styles.secaoTokens}>
+            <Text style={styles.tituloSecao}>Tokens ativos para catraca / totem</Text>
+            {dados.passesAtivos.map((passe) => (
+              <View key={passe.id} style={styles.cardPasse}>
+                <View style={styles.infoPasseTexto}>
+                  <Text style={styles.labelPasse}>Código do token</Text>
+                  <Text style={styles.codigoPasse}>{passe.senha}</Text>
+                  <Text style={styles.validadePasse}>
+                    Válido até{' '}
+                    {new Date(passe.expiraEm).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                </View>
+
+                <Image
+                  source={{
+                    uri: `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(
+                      passe.senha
+                    )}`,
+                  }}
+                  style={styles.qrCodeImagem}
+                />
+              </View>
+            ))}
+          </View>
+        )}
 
         <View style={styles.secaoExtrato}>
           <Text style={styles.tituloSecao}>Últimas movimentações</Text>
@@ -185,7 +270,7 @@ export default function HomeScreen() {
           {dados?.movimentacoes?.length > 0 ? (
             dados.movimentacoes.map((item) => (
               <View key={item.id} style={styles.itemExtrato}>
-                <View>
+                <View style={{ flex: 1, paddingRight: 8 }}>
                   <Text style={styles.descricaoExtrato}>
                     {item.descricao || 'Movimentação'}
                   </Text>
@@ -193,8 +278,14 @@ export default function HomeScreen() {
                     {new Date(item.criadoEm).toLocaleDateString('pt-BR')}
                   </Text>
                 </View>
-                <Text style={styles.valorExtrato}>
-                  + {(item.valorCentavos / 100).toLocaleString('pt-BR', {
+                <Text
+                  style={[
+                    styles.valorExtrato,
+                    item.valorCentavos < 0 && { color: '#B91C1C' },
+                  ]}
+                >
+                  {item.valorCentavos >= 0 ? '+ ' : '- '}
+                  {(Math.abs(item.valorCentavos) / 100).toLocaleString('pt-BR', {
                     style: 'currency',
                     currency: 'BRL',
                   })}
@@ -217,9 +308,7 @@ export default function HomeScreen() {
         <View style={styles.overlayModal}>
           <View style={styles.cardModal}>
             <View style={styles.topoModal}>
-              <Text style={styles.tituloModal}>
-                {dados?.tipo === 'VISITANTE' ? 'Refeição Visitante' : 'Recarga via Pix'}
-              </Text>
+              <Text style={styles.tituloModal}>Recarga via Pix</Text>
               <TouchableOpacity onPress={() => setModalVisivel(false)}>
                 <Text style={styles.fecharModal}>Fechar</Text>
               </TouchableOpacity>
@@ -227,9 +316,11 @@ export default function HomeScreen() {
 
             {!cobrancaAtual ? (
               <>
-                <Text style={styles.subtituloModal}>Escolha o valor para adicionar:</Text>
+                <Text style={styles.subtituloModal}>
+                  Escolha a quantidade de refeições ({valorUnitarioFormatado} cada):
+                </Text>
                 <View style={styles.gradeValores}>
-                  {OPCOES_RECARGA.map((opcao) => {
+                  {opcoesRecarga.map((opcao) => {
                     const ativo = valorSelecionado === opcao.centavos;
                     return (
                       <TouchableOpacity
@@ -286,7 +377,7 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F5EE' },
-  conteudo: { padding: 20, paddingTop: 56 },
+  conteudo: { padding: 20, paddingTop: 56, paddingBottom: 40 },
   centralizado: {
     flex: 1,
     backgroundColor: '#F7F5EE',
@@ -326,30 +417,104 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.15)',
   },
   infoCarteirinha: { color: '#B7E4C7', fontSize: 13 },
-  cardPasse: {
-    backgroundColor: '#FEF08A',
-    borderRadius: 16,
-    padding: 18,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#EAB308',
+  botaoGerarToken: {
+    backgroundColor: '#1B4332',
+    paddingVertical: 16,
+    borderRadius: 14,
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  labelPasse: { fontSize: 13, fontWeight: '600', color: '#713F12' },
-  codigoPasse: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#18181B',
-    letterSpacing: 3,
-    marginTop: 4,
+  botaoDesabilitado: {
+    opacity: 0.45,
+  },
+  textoBotaoToken: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 16,
   },
   botaoRecarga: {
     backgroundColor: '#F4C430',
     paddingVertical: 16,
     borderRadius: 14,
     alignItems: 'center',
-    marginTop: 8,
   },
   textoBotaoRecarga: { color: '#18181B', fontWeight: '700', fontSize: 16 },
+  secaoTokens: {
+    marginTop: 24,
+  },
+  cardPasse: {
+    backgroundColor: '#FEF08A',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  infoPasseTexto: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  labelPasse: { fontSize: 13, fontWeight: '600', color: '#713F12' },
+  codigoPasse: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#18181B',
+    letterSpacing: 2,
+    marginTop: 4,
+  },
+  validadePasse: {
+    fontSize: 12,
+    color: '#713F12',
+    marginTop: 6,
+  },
+  qrCodeImagem: {
+    width: 84,
+    height: 84,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  secaoExtrato: {
+    marginTop: 24,
+  },
+  tituloSecao: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#18181B',
+    marginBottom: 12,
+  },
+  itemExtrato: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E4E4E7',
+  },
+  descricaoExtrato: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#18181B',
+  },
+  dataExtrato: {
+    fontSize: 12,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  valorExtrato: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1B4332',
+  },
+  textoVazio: {
+    fontSize: 14,
+    color: '#71717A',
+  },
   botaoPrincipal: {
     backgroundColor: '#1B4332',
     paddingVertical: 12,
@@ -425,44 +590,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   textoBotaoSimular: { color: '#18181B', fontWeight: '800', fontSize: 16 },
-
-  secaoExtrato: {
-  marginTop: 28,
-},
-tituloSecao: {
-  fontSize: 16,
-  fontWeight: '700',
-  color: '#18181B',
-  marginBottom: 12,
-},
-itemExtrato: {
-  backgroundColor: '#FFFFFF',
-  borderRadius: 14,
-  padding: 14,
-  marginBottom: 10,
-  flexDirection: 'row',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  borderWidth: 1,
-  borderColor: '#E4E4E7',
-},
-descricaoExtrato: {
-  fontSize: 14,
-  fontWeight: '600',
-  color: '#18181B',
-},
-dataExtrato: {
-  fontSize: 12,
-  color: '#71717A',
-  marginTop: 2,
-},
-valorExtrato: {
-  fontSize: 15,
-  fontWeight: '700',
-  color: '#1B4332',
-},
-textoVazio: {
-  fontSize: 14,
-  color: '#71717A',
-},
 });

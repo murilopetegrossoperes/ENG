@@ -5,223 +5,231 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ScrollView,
+  Alert,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { COLORS } from '../config/theme';
 import { authService } from '../services/authService';
 
 export default function CadastroScreen() {
+  const router = useRouter();
+  const [tipo, setTipo] = useState('ESTUDANTE');
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
+  const [matricula, setMatricula] = useState('');
   const [senha, setSenha] = useState('');
   const [confirmarSenha, setConfirmarSenha] = useState('');
-  const [loading, setLoading] = useState(false);
-  const router = useRouter();
+  const [carregando, setCarregando] = useState(false);
 
-  const handleCadastro = async () => {
-    if (!nome || !email || !senha) {
+  async function handleCadastro() {
+    if (!nome.trim() || !email.trim() || !senha || !confirmarSenha) {
       Alert.alert('Atenção', 'Preencha todos os campos obrigatórios.');
       return;
     }
 
-    if (senha !== confirmarSenha) {
-      Alert.alert('Atenção', 'As senhas não coincidem.');
+    if (tipo === 'ESTUDANTE' && !matricula.trim()) {
+      Alert.alert('Atenção', 'Informe o número da sua matrícula (RA).');
       return;
     }
 
-    setLoading(true);
-    try {
-      await authService.cadastrar({ nome, email, senha });
-      Alert.alert('Conta criada!', 'Seu cadastro foi realizado com sucesso.', [
-        { text: 'Fazer login', onPress: () => router.replace('/home') },
-      ]);
-    } catch (error) {
-      const msg = error.response?.data?.message || 'Erro ao realizar cadastro.';
-      Alert.alert('Erro', msg);
-    } finally {
-      setLoading(false);
+    if (senha !== confirmarSenha) {
+      Alert.alert('Atenção', 'As senhas digitadas não coincidem.');
+      return;
     }
-  };
+
+    try {
+      setCarregando(true);
+      await authService.cadastrar({
+        nome: nome.trim(),
+        email: email.trim().toLowerCase(),
+        senha,
+        tipo,
+        matricula: tipo === 'ESTUDANTE' ? matricula.trim() : null,
+      });
+
+      router.replace('/home');
+    } catch (err) {
+      const mensagem =
+        err?.response?.data?.erro || 'Não foi possível concluir o cadastro.';
+      Alert.alert('Erro', mensagem);
+    } finally {
+      setCarregando(false);
+    }
+  }
 
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Cabeçalho com destaque em verde */}
-        <View style={styles.headerCard}>
-          <View style={styles.logoContainer}>
-            <Text style={styles.logoText}>refê</Text>
-            <View style={styles.logoDot} />
-          </View>
-          <Text style={styles.headerTitle}>Criar nova conta</Text>
-          <Text style={styles.headerSubtitle}>
-            Cadastre-se para recarregar seu saldo e acompanhar seu extrato.
+      <ScrollView contentContainerStyle={styles.conteudo}>
+        <Text style={styles.marca}>refê.</Text>
+        <Text style={styles.titulo}>Criar conta</Text>
+        <Text style={styles.subtitulo}>
+          Selecione seu perfil para configurar o valor das refeições
+        </Text>
+
+        <View style={styles.seletorTipo}>
+          <TouchableOpacity
+            style={[
+              styles.opcaoTipo,
+              tipo === 'ESTUDANTE' && styles.opcaoTipoAtiva,
+            ]}
+            onPress={() => setTipo('ESTUDANTE')}
+          >
+            <Text
+              style={[
+                styles.textoOpcaoTipo,
+                tipo === 'ESTUDANTE' && styles.textoOpcaoTipoAtivo,
+              ]}
+            >
+              Estudante
+            </Text>
+            <Text style={styles.precoOpcaoTipo}>R$ 7,10 / refeição</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.opcaoTipo,
+              tipo === 'VISITANTE' && styles.opcaoTipoAtiva,
+            ]}
+            onPress={() => setTipo('VISITANTE')}
+          >
+            <Text
+              style={[
+                styles.textoOpcaoTipo,
+                tipo === 'VISITANTE' && styles.textoOpcaoTipoAtivo,
+              ]}
+            >
+              Visitante
+            </Text>
+            <Text style={styles.precoOpcaoTipo}>R$ 16,00 / refeição</Text>
+          </TouchableOpacity>
+        </View>
+
+        <Text style={styles.label}>Nome completo</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Ex: Murilo Peres"
+          value={nome}
+          onChangeText={setNome}
+        />
+
+        <Text style={styles.label}>E-mail</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="seu@email.com"
+          autoCapitalize="none"
+          keyboardType="email-address"
+          value={email}
+          onChangeText={setEmail}
+        />
+
+        {tipo === 'ESTUDANTE' && (
+          <>
+            <Text style={styles.label}>Matrícula (RA)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: 11202412345"
+              keyboardType="numeric"
+              value={matricula}
+              onChangeText={setMatricula}
+            />
+          </>
+        )}
+
+        <Text style={styles.label}>Senha</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Crie uma senha"
+          secureTextEntry
+          value={senha}
+          onChangeText={setSenha}
+        />
+
+        <Text style={styles.label}>Confirmar senha</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Digite a senha novamente"
+          secureTextEntry
+          value={confirmarSenha}
+          onChangeText={setConfirmarSenha}
+        />
+
+        <TouchableOpacity
+          style={styles.botaoPrincipal}
+          onPress={handleCadastro}
+          disabled={carregando}
+        >
+          <Text style={styles.textoBotaoPrincipal}>
+            {carregando ? 'Cadastrando...' : 'Concluir cadastro'}
           </Text>
-        </View>
+        </TouchableOpacity>
 
-        {/* Campos do Cadastro */}
-        <View style={styles.form}>
-          <Text style={styles.label}>Nome completo</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Ex: Lara Moreira"
-            placeholderTextColor={COLORS.muted}
-            value={nome}
-            onChangeText={setNome}
-          />
-
-          <Text style={styles.label}>E-mail</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="seu@email.com"
-            placeholderTextColor={COLORS.muted}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
-
-          <Text style={styles.label}>Senha</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Crie uma senha"
-            placeholderTextColor={COLORS.muted}
-            value={senha}
-            onChangeText={setSenha}
-            secureTextEntry
-          />
-
-          <Text style={styles.label}>Confirmar senha</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Repita a senha"
-            placeholderTextColor={COLORS.muted}
-            value={confirmarSenha}
-            onChangeText={setConfirmarSenha}
-            secureTextEntry
-          />
-
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={handleCadastro}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading ? (
-              <ActivityIndicator color={COLORS.dark} />
-            ) : (
-              <Text style={styles.primaryButtonText}>Criar conta</Text>
-            )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => router.back()}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.secondaryButtonText}>Já tenho conta</Text>
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          style={styles.linkVoltar}
+          onPress={() => router.replace('/')}
+        >
+          <Text style={styles.textoLink}>Já tem conta? Entrar</Text>
+        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 40,
-  },
-  headerCard: {
-    backgroundColor: COLORS.primaryGreen,
-    borderRadius: 22,
-    padding: 24,
-    marginBottom: 24,
-  },
-  logoContainer: {
+  container: { flex: 1, backgroundColor: '#F7F5EE' },
+  conteudo: { padding: 24, paddingTop: 60, paddingBottom: 40 },
+  marca: { fontSize: 32, fontWeight: '800', color: '#18181B', marginBottom: 8 },
+  titulo: { fontSize: 24, fontWeight: '700', color: '#18181B' },
+  subtitulo: { fontSize: 14, color: '#52525B', marginTop: 4, marginBottom: 20 },
+  seletorTipo: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    marginBottom: 12,
-  },
-  logoText: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: COLORS.textLight,
-    letterSpacing: -1,
-  },
-  logoDot: {
-    width: 7,
-    height: 7,
-    backgroundColor: COLORS.accentYellow,
-    marginLeft: 2,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.textLight,
-    marginBottom: 6,
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: COLORS.textLight,
-    opacity: 0.9,
-    lineHeight: 20,
-  },
-  form: {
     gap: 10,
+    marginBottom: 20,
   },
+  opcaoTipo: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1.5,
+    borderColor: '#D4D4D8',
+  },
+  opcaoTipoAtiva: {
+    borderColor: '#1B4332',
+    backgroundColor: '#D8F3DC',
+  },
+  textoOpcaoTipo: { fontSize: 16, fontWeight: '700', color: '#18181B' },
+  textoOpcaoTipoAtivo: { color: '#1B4332' },
+  precoOpcaoTipo: { fontSize: 12, color: '#52525B', marginTop: 4 },
   label: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.dark,
-    marginBottom: -4,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#18181B',
+    marginBottom: 6,
+    marginTop: 10,
   },
   input: {
-    backgroundColor: COLORS.inputBg,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    fontSize: 16,
-    color: COLORS.dark,
-    marginBottom: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D4D4D8',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: '#18181B',
   },
-  primaryButton: {
-    backgroundColor: COLORS.accentYellow,
-    borderRadius: 14,
+  botaoPrincipal: {
+    backgroundColor: '#1B4332',
     paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  primaryButtonText: {
-    color: COLORS.dark,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  secondaryButton: {
-    backgroundColor: COLORS.dark,
     borderRadius: 14,
-    paddingVertical: 16,
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 24,
   },
-  secondaryButtonText: {
-    color: COLORS.textLight,
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  textoBotaoPrincipal: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
+  linkVoltar: { marginTop: 18, alignItems: 'center' },
+  textoLink: { color: '#1B4332', fontWeight: '600', fontSize: 14 },
 });
